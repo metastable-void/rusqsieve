@@ -2,6 +2,7 @@
 // hands hard composites to a pool of wasm Web Workers running the quadratic sieve,
 // with the pool sized to navigator.hardwareConcurrency.
 import { loadModule, bytesToBigInt } from "./abi.js";
+import { normalizeNumberText, checkInput } from "./input.js";
 import { trialDivide, isPrime, perfectPower, pollardBrent, pollardBrentSliced, groupFactors, rsaNumber, bitLength } from "./numtheory.js";
 
 const SIMD_WASM_URL = new URL("./rusqsieve-simd.wasm", import.meta.url);
@@ -14,11 +15,11 @@ const BATCH = 2;
 // either stop a large run early or issue families the engine has already stopped accepting.
 //
 // Input width alone no longer limits a run: the number is peeled with BigInt trial division,
-// perfect-power detection, and Pollard-Brent first, and only the hard composite that survives is
-// range-limited. These two bound what `Natural` can hold (PARTS = 16, so 1024 bits); the sieve's
-// own ceiling arrives from the coordinator as `maxSiqsBits`.
-const MAX_INPUT_BITS = 1024;
-const MAX_DECIMAL_DIGITS = 309;
+// perfect-power detection, Pollard-Brent and curves first, and only the hard composite that
+// survives is range-limited. `MAX_INPUT_BITS` bounds what `Natural` can hold and lives with the
+// rest of the field's rules in `input.js`; the sieve's own ceiling arrives from the coordinator as
+// `maxSiqsBits`.
+//
 // Set from the coordinator's ready message; the fallback matches `engine::MAX_SIQS_BITS` and is
 // only used if a runtime somehow reports nothing.
 let maxSiqsBits = 400;
@@ -55,6 +56,13 @@ let wasmModule = null;
 let gen = 0; // generation token so stale worker messages are ignored
 let wasmFlavor = "scalar";
 let runtimeReady = false;
+// A run in flight, and whether the box currently holds something this build can factor. Both gate
+// the button through `syncGoButton`, which is the only writer of its disabled state.
+let running = false;
+let inputAcceptable = false;
+// True between `compositionstart` and `compositionend`. While an IME is composing, the control's
+// value is a work in progress that neither the validator nor the normalizer may touch.
+let composing = false;
 // Scaling remains positive through 32–48 workers on the 96-thread reference
 // host, while 96 workers regress from startup, memory traffic, and job overshoot.
 const nWorkers = Math.max(1, Math.min(48, navigator.hardwareConcurrency || 4));
@@ -105,7 +113,7 @@ async function boot() {
     for (const worker of nextWorkers) worker.terminate();
     throw error;
   }
-  els.go.disabled = false;
+  syncGoButton();
   els.status.textContent = "Ready.";
 }
 
@@ -120,7 +128,7 @@ function shutdownRuntime() {
 
 async function restartRuntime() {
   shutdownRuntime();
-  els.go.disabled = true;
+  syncGoButton();
   await boot();
 }
 
@@ -774,10 +782,6 @@ const PHASE_TEXT = {
   linalg: () => `Linear algebra over GF(2) — extracting a factor…`,
 };
 const digits = (n) => n.toString().length;
-const normalizeNumberText = (text) =>
-  text
-    .replace(/[０-９]/gu, (digit) => String(digit.codePointAt(0) - 0xff10))
-    .replace(/[\p{White_Space}\uFEFF]/gu, "");
 const formatDuration = (seconds) => {
   const rounded = Math.max(0, Math.round(seconds));
   if (rounded < 60) return `${rounded}s`;
@@ -847,22 +851,42 @@ function render(grouped, original, seconds) {
   els.result.classList.toggle("bad", !verified);
 }
 
-// Live "N digits · M bits" readout for whatever is currently in the input box.
+// Live "N digits · M bits" readout for whatever is currently in the input box, and the field's
+// validity along with it: the two answer the same question, so they are computed in one pass.
+//
+// Nothing is judged while an IME is composing. The value then holds an unconverted reading — kana
+// on the way to 数字, a pinyin prefix — which is not what the user is entering, and marking the
+// field invalid over it would put an error under every keystroke of ordinary Japanese or Chinese
+// input. `compositionend` runs this again on the committed text, which is the first moment there
+// is anything to judge.
 function updateInputInfo() {
+  if (composing) return;
   const text = normalizeNumberText(els.input.value);
-  const significant = text.replace(/^0+/u, "") || "0";
-  if (/^\d+$/.test(text) && significant.length > MAX_DECIMAL_DIGITS) {
+  const { ok, message } = checkInput(text);
+  // A disabled button cannot raise a validation bubble, so the reason goes in the readout line the
+  // user is already watching; `reportValidity` covers the case where they try to proceed anyway.
+  if (message) {
+    els.inputInfo.textContent = message;
+  } else if (ok) {
+    // Significant digits, so the two halves of the readout agree: leading zeros are not part of
+    // the number and contribute no bits either.
+    const digits = (text.replace(/^0+/u, "") || "0").length;
     els.inputInfo.textContent =
-      `${significant.length} significant digits · exceeds the ${MAX_INPUT_BITS}-bit limit`;
-  } else if (/^\d+$/.test(text) && BigInt(text) > 0n) {
-    const N = BigInt(text);
-    const bits = bitLength(N);
-    els.inputInfo.textContent =
-      `${text.length} digit${text.length === 1 ? "" : "s"} · ${bits} bits` +
-      (bits > MAX_INPUT_BITS ? ` · limit ${MAX_INPUT_BITS}` : "");
+      `${digits} digit${digits === 1 ? "" : "s"} · ${bitLength(BigInt(text))} bits`;
   } else {
     els.inputInfo.textContent = "";
   }
+  els.inputInfo.classList.toggle("bad", Boolean(message));
+  els.input.setCustomValidity(message);
+  els.input.setAttribute("aria-invalid", message ? "true" : "false");
+  inputAcceptable = ok;
+  syncGoButton();
+}
+
+// The one place that decides whether the run can be started: the runtime is up, no run is already
+// in flight, and the field holds something this build can factor.
+function syncGoButton() {
+  els.go.disabled = !runtimeReady || running || !inputAcceptable;
 }
 
 function resizeNumberInput() {
@@ -873,7 +897,9 @@ function resizeNumberInput() {
 
 function normalizeNumberInput() {
   const normalized = normalizeNumberText(els.input.value);
-  if (normalized !== els.input.value) els.input.value = normalized;
+  // Assigning to `value` mid-composition cancels or corrupts the IME's pending text on several
+  // engines, so the rewrite waits; the caller still gets the normalized reading of what is there.
+  if (!composing && normalized !== els.input.value) els.input.value = normalized;
   resizeNumberInput();
   updateInputInfo();
   return normalized;
@@ -887,25 +913,25 @@ function insertAtNumberSelection(text) {
 
 async function run() {
   const text = normalizeNumberInput();
-  if (!/^\d+$/.test(text)) {
-    els.status.textContent = "Enter a positive whole number.";
-    return;
-  }
-  const significant = text.replace(/^0+/u, "") || "0";
-  if (significant.length > MAX_DECIMAL_DIGITS) {
-    els.status.textContent = `Enter a number no wider than ${MAX_INPUT_BITS} bits.`;
+  // `normalizeNumberInput` has just refreshed the field's validity, so this is the same verdict the
+  // button was disabled by. It is re-checked rather than assumed because `run` is reachable from
+  // the keyboard as well, and because a guard the runtime depends on should not live only in a
+  // disabled attribute.
+  const { ok, message } = checkInput(text);
+  if (!ok) {
+    if (message) {
+      els.status.textContent = message;
+      // Set it again before reporting: `updateInputInfo` declines to judge a field an IME is still
+      // composing in, so the message attached to the control may predate what was just computed.
+      els.input.setCustomValidity(message);
+      els.input.reportValidity();
+    }
+    els.input.focus();
     return;
   }
   const N = BigInt(text);
-  if (N < 1n) {
-    els.status.textContent = "Enter a positive whole number.";
-    return;
-  }
-  if (bitLength(N) > MAX_INPUT_BITS) {
-    els.status.textContent = `Enter a number no wider than ${MAX_INPUT_BITS} bits.`;
-    return;
-  }
-  els.go.disabled = true;
+  running = true;
+  syncGoButton();
   els.result.innerHTML = "";
   els.result.classList.remove("bad");
   els.meter.classList.add("busy");
@@ -939,7 +965,8 @@ async function run() {
   } finally {
     els.meter.classList.remove("busy");
     setBar(0, false);
-    els.go.disabled = !runtimeReady;
+    running = false;
+    syncGoButton();
   }
 }
 
@@ -955,7 +982,10 @@ els.input.addEventListener("keydown", (e) => {
   if (e.isComposing || e.keyCode === 229) return;
   if (e.key === "Enter") {
     e.preventDefault();
-    if (!els.go.disabled) run();
+    // Not `if (!els.go.disabled)`: a disabled button cannot explain itself, and pressing Enter on a
+    // number that is too wide should say so rather than do nothing. `run` re-checks the field and
+    // raises the browser's own validation bubble when it refuses.
+    if (runtimeReady && !running) run();
   }
 });
 els.input.addEventListener("beforeinput", (e) => {
@@ -973,6 +1003,17 @@ els.input.addEventListener("paste", (e) => {
   insertAtNumberSelection(pasted.replace(/[\n\r\u2028\u2029]/gu, ""));
 });
 els.input.addEventListener("input", () => {
+  // The box still has to grow to fit the composing text even though nothing is validated yet.
+  resizeNumberInput();
+  updateInputInfo();
+});
+els.input.addEventListener("compositionstart", () => {
+  composing = true;
+});
+els.input.addEventListener("compositionend", () => {
+  composing = false;
+  // First look at what the user actually entered. Chromium also fires `input` after this and
+  // WebKit does not, so the readout is refreshed here rather than left to either.
   resizeNumberInput();
   updateInputInfo();
 });
@@ -1006,6 +1047,10 @@ els.rsaGen.addEventListener("click", () => {
 els.go.disabled = true;
 els.status.textContent = "Loading WebAssembly…";
 resizeNumberInput();
+// Browsers restore a textarea's contents across a reload, so the box may already hold something
+// before a single event fires. Validate it now rather than waiting for a keystroke that may never
+// come, or the button would sit disabled over a perfectly good number.
+updateInputInfo();
 boot().catch((e) => {
   shutdownRuntime();
   els.status.textContent = "Failed to load: " + (e?.message || e);

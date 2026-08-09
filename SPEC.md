@@ -678,6 +678,25 @@ JavaScript performs inexpensive recursive preprocessing with `BigInt`: trial
 division, Miller–Rabin, perfect powers, and bounded Pollard–Brent. Hard
 composites are sent to the Wasm SIQS coordinator.
 
+The number the user types is bounded by what `Natural` can hold, 1024 bits, and
+the field enforces that through the constraint validation API rather than only at
+submission: `web/input.js` returns a message, `index.js` attaches it with
+`setCustomValidity`, marks the control `aria-invalid`, disables the Factor button,
+and shows the reason under the box. Enter still reaches `run`, which re-checks and
+calls `reportValidity`, so an attempt to proceed explains itself instead of doing
+nothing. The rules live in a DOM-free module because they are the same rules the
+wasm workers apply to what they are sent (`validateDecimalInput`) and because they
+are then testable directly — `tools/input-validation-check.mjs`, in `make test`
+and CI.
+
+Input is normalized before it is judged: full-width ０-９ fold to ASCII and every
+kind of space is removed, including U+3000, so a CJK IME left in full-width mode —
+the default on many systems — enters numbers rather than errors. Nothing is
+validated while an IME is composing, since the control then holds an unconverted
+reading; `compositionend` is the first moment there is anything to judge, and the
+normalizer likewise leaves the value alone until then because assigning to it
+mid-composition corrupts the pending text on several engines.
+
 The reference frontend applies the engine's 400-bit sieve limit to the composite
 it sends the coordinator, not to the number the user typed, and reads that limit
 from the runtime (`qs_max_siqs_bits`) rather than duplicating it. A composite

@@ -156,6 +156,7 @@ test:
 	$(MAKE) c-api-smoke
 	$(MAKE) wasm
 	$(MAKE) docs-verify
+	node tools/input-validation-check.mjs
 	node tools/browser-arch-check.mjs
 	node tools/browser-glue-failure-check.mjs
 	node tools/wide-rho-check.mjs

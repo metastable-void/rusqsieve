@@ -143,6 +143,18 @@ button:disabled {
   margin: 0.5rem 0 0;
   min-height: 1.2em;
 }
+/* Why the Factor button is unavailable. A disabled button cannot raise the browser's own
+   validation bubble, so this line carries the reason instead. */
+.input-info.bad {
+  color: var(--bad);
+  font-family: inherit;
+}
+.number-input[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+.number-input[aria-invalid="true"]:focus {
+  outline-color: var(--bad);
+}
 .generator {
   margin-top: 1rem;
   padding-top: 1rem;

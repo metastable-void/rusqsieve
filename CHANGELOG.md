@@ -2,6 +2,38 @@
 
 ## 0.4.3 — Unreleased
 
+- The number field now fails constraint validation instead of accepting an input
+  no build can represent. Past 1024 bits — what `Natural` holds — the control is
+  marked invalid with `setCustomValidity` and `aria-invalid`, the Factor button is
+  disabled, and the reason appears under the box, because a disabled button cannot
+  raise a validation bubble of its own. Enter still reaches `run`, which re-checks
+  and calls `reportValidity`, so trying to proceed explains itself rather than
+  doing nothing. The button's disabled state now has exactly one writer, which
+  also covers the runtime not being up and a run already being in flight.
+- Moved those rules into `web/input.js`, a module with no DOM in it, and pinned
+  them with `tools/input-validation-check.mjs` in `make test` and CI: 19 cases
+  over the boundary itself (1024 bits accepted, 1025 refused), the digit-count
+  precheck that keeps a pasted megabyte from becoming a `BigInt`, and the CJK
+  input paths. It shares `validateDecimalInput` with the wasm workers, so the
+  field and the runtime cannot disagree about what is acceptable.
+- Made the field friendly to IME users. Full-width ０-９ already folded to ASCII;
+  what did not work was everything around it. Nothing is validated while an IME is
+  composing, since the control then holds an unconverted reading — kana on the way
+  to 数字, a pinyin prefix — and marking it invalid would put an error under every
+  keystroke of ordinary Japanese or Chinese input; `compositionend` is the first
+  moment there is anything to judge. The normalizer likewise no longer assigns to
+  `value` mid-composition, which corrupts pending text on several engines. The
+  digits-only message now says full-width ０-９ are accepted, since someone who
+  entered ７２ has every reason to read a bare "digits only" as being about them.
+- Fixed the release archive shipping an incomplete frontend. `build-release.sh`
+  carried a hand-maintained list of `web/` files that had already lost
+  `rho-worker.js` and `ecm-worker.js`, so the packaged page would have loaded,
+  booted, and then 404ed at the moment it reached the deep-rho or ECM stage. The
+  list is now derived from the directory, as `make docs` already does for `docs/`,
+  and the packaged frontend is audited for unresolved same-directory references
+  before the archive is built — verified by removing a module and confirming the
+  build fails with the file named.
+
 - Added the elliptic curve method, in `src/ecm.rs`. Montgomery curves in
   `(X : Z)` coordinates with Suyama's `σ` parameterization; stage 1 raises the
   point to `lcm(1..B1)` along PRAC addition chains, about 1.55 point operations

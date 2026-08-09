@@ -141,6 +141,32 @@ copy_file() {
     install -m "$mode" "$source" "$destination"
 }
 
+# Every same-directory asset the packaged frontend references must be in the archive.
+#
+# The same audit `make docs-verify` runs over `docs/`, for the same reason and against the same
+# failure: a page that loads, boots, and then 404s the moment it reaches the stage whose module was
+# left out. Deriving the copy list from `web/` prevents the omission; this catches the reverse, a
+# reference to a file that was renamed or never added to `web/` at all.
+verify_web_references() {
+    web_dir=$1
+    missing=0
+    for source in "$web_dir"/*.js "$web_dir"/*.html
+    do
+        [ -f "$source" ] || continue
+        for reference in $(grep -oE '"\./[A-Za-z0-9_.-]+"' "$source" | tr -d '"')
+        do
+            case $reference in
+                *.wasm) continue ;;
+            esac
+            if [ ! -f "$web_dir/${reference#./}" ]; then
+                echo "$(basename "$source") references $reference, absent from the archive" >&2
+                missing=1
+            fi
+        done
+    done
+    [ "$missing" -eq 0 ] || die "the packaged web/ frontend is incomplete"
+}
+
 manifest_value() {
     key=$1
     sed -n "s/^${key}[[:space:]]*=[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" "$MANIFEST" |
@@ -276,18 +302,17 @@ package_wasm() {
     package_dir="$WORK_DIR/rusqsieve-$VERSION-$target"
 
     mkdir -p "$package_dir/web"
-    for web_file in \
-        abi.js \
-        coordinator.js \
-        index.css \
-        index.html \
-        index.js \
-        numtheory.js \
-        serve.mjs \
-        worker.js
+    # Derived from the directory rather than hand-maintained, for the reason the Makefile gives for
+    # doing the same with `docs/`: this list had silently lost `rho-worker.js` and `ecm-worker.js`,
+    # so the archive would have shipped a frontend whose deep-rho and ECM stages 404 at the moment
+    # they are needed. `serve.mjs` is the local preview server and is included by name, since it is
+    # the one shipped file the page itself never references.
+    for web_file in "$SCRIPT_DIR"/web/*.js "$SCRIPT_DIR"/web/*.css "$SCRIPT_DIR"/web/*.html \
+        "$SCRIPT_DIR/web/serve.mjs"
     do
-        copy_file 0644 "$SCRIPT_DIR/web/$web_file" "$package_dir/web/$web_file"
+        copy_file 0644 "$web_file" "$package_dir/web/$(basename "$web_file")"
     done
+    verify_web_references "$package_dir/web"
     copy_file 0644 "$scalar" "$package_dir/web/rusqsieve.wasm"
     copy_file 0644 "$simd" "$package_dir/web/rusqsieve-simd.wasm"
     copy_file 0644 "$SCRIPT_DIR/LICENSE-APACHE" "$package_dir/LICENSE-APACHE"
