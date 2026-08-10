@@ -993,7 +993,7 @@ The 0.4 release is optimized for balanced semiprimes. Its principal known gaps
 are:
 
 - ~~a world-class, completely opt-in ECM for non-RSA numbers~~ — **implemented**
-  in 0.4.3; see §6.1. What remains of the original item is stage 2's
+  in 0.5.0; see §6.1. What remains of the original item is stage 2's
   asymptotics: this is a standard continuation, where GMP-ECM evaluates a
   polynomial at many points at once. The original entry read: Pollard–Brent costs `O(sqrt p)` in the smallest
   factor, so the deep budget above the sieve's ceiling reaches roughly 2^53 at

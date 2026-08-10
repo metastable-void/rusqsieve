@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.3 — Unreleased
+## 0.5.0 — Unreleased
 
 - The number field now fails constraint validation instead of accepting an input
   no build can represent. Past 1024 bits — what `Natural` holds — the control is

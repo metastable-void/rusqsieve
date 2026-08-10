@@ -281,7 +281,7 @@ commit `9bf03b8` in a worktree. Above 40 bits the work belongs to ECM rather tha
 are given by thread count as well; the last row is the cost side of the decision, where nothing is
 there to find and the whole schedule is spent before the composite is refused.
 
-| input | smallest factor | 0.4.2 | 0.4.3, 1 thread | 8 threads | 32 threads |
+| input | smallest factor | 0.4.2 | 0.5.0, 1 thread | 8 threads | 32 threads |
 |---|---:|---:|---:|---:|---:|
 | 401-bit | 16-bit | 0.00 s | 0.00 s | 0.00 s | 0.00 s |
 | 512-bit | 32-bit | 0.07 s | 0.04 s | 0.04 s | 0.04 s |
@@ -314,7 +314,7 @@ balanced semiprime and every iteration it spends is overhead on the main workloa
 a 0.4.2 binary built from the previous commit, interleaved with alternating order, median of three
 after a warm-up, `--threads 8` (32 for the last two rows):
 
-| input | 0.4.2 | 0.4.3 | delta |
+| input | 0.4.2 | 0.5.0 | delta |
 |---|---:|---:|---:|
 | 128-bit balanced | 0.02 s | 0.02 s | 0.0% |
 | 192-bit balanced | 0.42 s | 0.42 s | 0.0% |
@@ -546,7 +546,7 @@ What the policy does cost is visible on a composite that is unbalanced only by a
 curves run unasked and cannot succeed either. Both rows are 7 times a balanced semiprime, 32 threads,
 against the same 0.4.2 binary:
 
-| input | cofactor after trial division | 0.4.2 | 0.4.3 |
+| input | cofactor after trial division | 0.4.2 | 0.5.0 |
 |---|---|---:|---:|
 | 259-bit | 256-bit, cheap schedule | 7.44 s | 7.37 s |
 | 275-bit | 272-bit, committed schedule | 16.62 s | 18.97 s |
