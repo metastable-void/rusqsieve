@@ -664,6 +664,13 @@ mod montgomery;
 #[cfg(any(unix, windows, target_arch = "wasm32", test))]
 pub(crate) use montgomery::{LIMB_CAP, Limb, MontgomeryContext};
 
+// Prime generation is native-only: it is the one part of this type that needs entropy, and the
+// Wasm ABI declares no import to get it from.
+#[cfg(any(unix, windows))]
+mod prime;
+#[cfg(any(unix, windows))]
+pub use prime::PrimeGenError;
+
 /// Trailing zero bits of the value held in `limbs[..len]`, which must be nonzero.
 #[inline]
 fn trailing_zero_bits(limbs: &[u64], len: usize) -> usize {

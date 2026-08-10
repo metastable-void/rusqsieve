@@ -113,6 +113,7 @@ src/
 ├── f2/block_lanczos.rs portable 64-way Montgomery block Lanczos
 ├── natural/mod.rs      fixed-capacity unsigned arithmetic
 ├── natural/montgomery.rs  Montgomery arithmetic for the rho stage
+├── natural/prime.rs    native random prime generation (`rand` feature)
 ├── smallfactor.rs      cached small primes and u64 Pollard–Brent
 ├── u64math.rs          shared machine-word primality/factoring kernels
 ├── primality.rs        probable-prime testing
@@ -129,10 +130,13 @@ The library emits:
 crate-type = ["rlib", "cdylib", "staticlib"]
 ```
 
-The default Cargo feature enables the CLI. The `wasm-simd128` feature enables
-the explicit SIMD128 matrix-XOR and root-advancement kernels. Cargo features are
-additive: none changes the identity or default const-generic width of a public
-type.
+The default Cargo features enable the CLI and `rand`. The `rand` feature adds
+operating-system entropy for prime generation, and its dependency is declared
+under `cfg(any(unix, windows))`, so a `wasm32-unknown-unknown` build acquires no
+dependency from it even when a dependent turns it on. The `wasm-simd128` feature
+enables the explicit SIMD128 matrix-XOR and root-advancement kernels. Cargo
+features are additive: none changes the identity or default const-generic width
+of a public type.
 
 ## 4. Public Rust API
 
@@ -153,8 +157,16 @@ pub use progress::{
 };
 
 #[cfg(any(unix, windows))]
+pub use natural::PrimeGenError;
+#[cfg(any(unix, windows))]
 pub use native::{factor, factor_with, factor_with_progress};
 ```
+
+Items whose availability depends on a target or a feature must carry that gate
+into the rendered documentation. The crate enables `doc_cfg` under `--cfg docsrs`
+and `[package.metadata.docs.rs]` passes it, so `Natural::random_prime` is
+published labelled with both halves of its gate rather than as an item every
+reader can call.
 
 It also exports the `natural!` compile-time decimal literal macro.
 
@@ -291,6 +303,36 @@ significant-limb-aware operations, widening multiplication, normalized limb
 division, binary GCD, and modular helpers. Mathematical code must use checked,
 widening, or modular operations wherever wrapping would invalidate an
 invariant.
+
+### 5.1 Prime generation
+
+`Natural::<P>::random_prime(bits)` is available on Unix and Windows with the
+`rand` feature, which is on by default. `wasm32-unknown-unknown` defines no
+entropy source the raw ABI is willing to import, so neither the function nor its
+dependency exists there.
+
+- `bits` runs from 2 through `Natural::<P>::BITS`, which is `P * 64`. The ceiling
+  is the capacity of the type the caller asked, not a constant: 1024 for the
+  default `Natural`, 512 for `Natural<8>`.
+- The result has exactly `bits` significant bits. From three bits up the
+  second-highest bit is also set, so the product of a `k`-bit and an `m`-bit
+  result is always exactly `k + m` bits and an RSA modulus of a stated width
+  needs no rejection loop. Two bits is the one width the padding rule cannot
+  apply to, and the one width where it is unnecessary: both values it leaves are
+  prime.
+- Acceptance uses `is_probable_prime` with `PrimalityConfig::default()` — the
+  same test and configuration the factorization pipeline applies to every
+  cofactor it recovers. Results are probable primes on the terms of §6, not
+  proven ones.
+- Candidates are trial-divided by the primes below `2^12` before the probable
+  prime test runs. This is an optimization and never changes acceptance; it is
+  skipped at and below that width, where a candidate can be a table prime itself.
+- Errors are reported through `PrimeGenError` for a width below two, a width past
+  the capacity, and an entropy source that stops returning fresh bytes.
+
+Generation is variable-time in the same way the rest of `Natural` is. It is
+specified for test vectors, benchmark corpora, and challenge inputs, and must not
+be used to produce key material.
 
 Big-integer Pollard–Brent constructs one Montgomery context for its odd modulus
 and runs the whole walk in raw limb buffers. Polynomial values and batched
@@ -848,6 +890,21 @@ It:
 - returns a nonzero exit status on failure.
 
 Stdout must remain machine-readable.
+
+With the `rand` feature it additionally accepts two generation modes, which read
+no input and replace the factorization rather than composing with it:
+
+- `--gen-prime BITS` prints one random prime of exactly `BITS` bits, for `BITS`
+  from 2 through the integer capacity;
+- `--gen-rsa BITS` prints one random modulus of exactly `BITS` bits, the product
+  of two distinct primes of `BITS - BITS/2` and `BITS/2` bits. The floor is 10
+  bits, below which one half has a single candidate and the primes cannot differ.
+
+The two are mutually exclusive. Each writes exactly one decimal to stdout, so
+`qs-factor --gen-rsa BITS | qs-factor` is a complete round trip. Under
+`--progress always` the two primes behind a modulus are written to stderr as
+`p = ` and `q = ` lines; otherwise stderr stays empty. Both widths are validated
+against §5.1 and rejected with a nonzero exit status.
 
 ## 13. Build, installation, and release packaging
 

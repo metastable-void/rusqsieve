@@ -2,6 +2,52 @@
 
 ## 0.5.0 — Unreleased
 
+- Added `Natural::<P>::random_prime(bits)`, which draws a random probable prime
+  of exactly `bits` bits. Acceptance is `is_probable_prime` under
+  `PrimalityConfig::default()` — the same test, with the same configuration, that
+  the factorization pipeline applies to every cofactor it recovers, so a value
+  this returns and a value the factorizer calls prime are prime under identical
+  rules. The width runs from 2 through `Natural::<P>::BITS`; the ceiling is the
+  capacity of the type the caller asked for, not a constant, so it is 1024 for
+  the default `Natural` and 512 for `Natural<8>`. Failures are reported through
+  the new `PrimeGenError`.
+- From three bits up the second-highest bit of the result is set as well as the
+  highest. That is the property that makes the output usable for RSA: two draws
+  of `k` and `m` bits are each at least `1.5·2^(width-1)`, so their product is
+  above `2^(k+m-1)` and below `2^(k+m)` — exactly the summed width, every time,
+  with no rejection loop over the modulus. It also means the narrow widths have
+  few candidates and some have exactly one; every three-bit result is 7. Two bits
+  is the one width the rule cannot apply to and the one width that does not need
+  it, since both values it leaves are prime.
+- Candidates are trial-divided by the primes below `2^12` before the probable
+  prime test runs. The bound is a shallow optimum measured rather than assumed —
+  `profile_presieve_bound` sweeps it — and both sides cost: no pre-sieve at all
+  is 4.27 s per 16 draws at 1024 bits against 2.92 s at `2^12`, while the full
+  `2^16` table `smallfactor` already caches is 3.77 s, and below 512 bits that
+  widest bound is slower than no pre-sieve. The pass never changes acceptance,
+  and it is skipped at and below its own width, where a candidate can be a table
+  prime itself.
+- Entropy comes from `rand`, behind a new default-on `rand` feature. The
+  dependency is declared under `cfg(any(unix, windows))` rather than
+  unconditionally, so a `wasm32-unknown-unknown` build resolves no part of that
+  tree even with the feature enabled — `cargo tree --target wasm32-unknown-unknown`
+  still reports the crate with no dependencies at all, and the shipped module
+  size is unchanged. Generation is variable-time like the rest of `Natural`: it
+  exists for test vectors, benchmark corpora, and challenge inputs, and the
+  documentation says plainly that it must not produce key material.
+- `qs-factor` gained `--gen-prime BITS` and `--gen-rsa BITS`. They read no input
+  and print exactly one decimal, so `qs-factor --gen-rsa 192 | qs-factor` is a
+  round trip; `--gen-rsa` needs at least 10 bits, below which one half has a
+  single candidate and the two primes cannot be distinct. The primes behind a
+  modulus are diagnostics and appear on stderr only under `--progress always`,
+  which is what keeps the pipe a real factorization rather than a lookup.
+- Gated public API now documents itself as gated. The crate enables `doc_cfg`
+  under `--cfg docsrs` and `[package.metadata.docs.rs]` passes it, so
+  `random_prime` publishes with "Available on crate feature `rand` and (Unix or
+  Windows) only" rather than appearing to be callable by every reader. Note for
+  anyone copying the older incantation: `doc_auto_cfg` was removed in Rust 1.92
+  and merged into `doc_cfg`, which now covers the automatic case on its own.
+
 - The number field now fails constraint validation instead of accepting an input
   no build can represent. Past 1024 bits — what `Natural` holds — the control is
   marked invalid with `setCustomValidity` and `aria-invalid`, the Factor button is

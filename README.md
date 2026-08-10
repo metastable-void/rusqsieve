@@ -141,6 +141,29 @@ peels factors until a 250-bit remainder is left for the sieve, about 9 s in
 total, where it previously stalled on a 399-bit sieve for weeks. Balanced
 semiprimes never reach that branch — neither search splits them.
 
+To build inputs rather than consume them, `Natural::<P>::random_prime(bits)`
+draws a random probable prime of exactly `bits` bits, accepted by the same test
+the factorizer applies to its own cofactors. The width runs from 2 to
+`Natural::<P>::BITS`, so the ceiling follows the type — 1024 for the default,
+512 for `Natural<8>`. From three bits up, both leading bits of the result are
+set, which is what makes a product of two of them land on exactly the summed
+width:
+
+```rust
+# #[cfg(all(feature = "rand", any(unix, windows)))] {
+use rusqsieve::Natural;
+
+let p = Natural::<8>::random_prime(256).unwrap();
+let q = Natural::<8>::random_prime(256).unwrap();
+assert_eq!(p.bit_len(), 256);
+assert_eq!(p.checked_mul(&q).unwrap().bit_len(), 512);
+# }
+```
+
+This is native-only and needs the default `rand` feature; a `wasm32` build takes
+on no dependency from it either way. Like everything else here it is
+variable-time, so it is for test vectors and challenge inputs, not key material.
+
 All supported public items are covered by rustdoc, enforced with
 `deny(missing_docs)`. The complete 0.4 contract and implementation architecture
 are documented in [SPEC.md](SPEC.md); breaking changes from 0.1 are summarized
@@ -273,6 +296,19 @@ printf '%s\n' 360 | qs-factor --threads auto --progress auto
 Progress and elapsed time are written only to stderr, keeping stdout
 machine-readable. The factorization of one succeeds with no factor lines; zero
 and malformed input are errors.
+
+Two generation modes build inputs to feed it. They read nothing and print one
+decimal, so a modulus pipes straight back into a factor run:
+
+```sh
+qs-factor --gen-prime 256              # a random 256-bit prime
+qs-factor --gen-rsa 192 | qs-factor    # generate, then factor, a 192-bit modulus
+```
+
+`--gen-rsa BITS` is the product of two distinct primes of about `BITS/2` each,
+and lands on exactly `BITS` bits because both leading bits of each prime are set.
+Add `--progress always` to see the two primes on stderr. Both modes need the
+default `rand` feature.
 
 ## RSA challenge proof-of-work
 

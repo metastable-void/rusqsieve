@@ -1,4 +1,11 @@
 #![doc = include_str!("../README.md")]
+// Parts of this API exist only on some targets or behind a feature — `Natural::random_prime` needs
+// both `rand` and a native target. docs.rs passes `--cfg docsrs` (see `package.metadata.docs.rs`),
+// which turns this on and makes rustdoc state the gate on the item's own page rather than render it
+// as if any reader could call it. `doc_cfg` covers the automatic case here: the separate
+// `doc_auto_cfg` feature was removed in 1.92 and merged into this one, and it reads the `cfg` on the
+// enclosing module too, so `random_prime` is banner-labelled with both halves of its gate.
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -42,6 +49,8 @@ mod wasm;
 
 pub use factor::{FactorConfig, FactorError, Parallelism, ProgressAction, ResourceLimitKind};
 pub use factors::{ExpandedPrimeFactors, PrimeFactorIter, PrimeFactors};
+#[cfg(any(unix, windows))]
+pub use natural::PrimeGenError;
 pub use natural::{BufferTooSmall, CapacityError, InvalidDigit, Natural, ParseNaturalError};
 pub use progress::{ProgressAmount, ProgressPhase, ProgressSnapshot, ProgressTotal, ProgressUnit};
 

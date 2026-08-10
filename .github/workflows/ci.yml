@@ -16,6 +16,9 @@ jobs:
       - run: cargo test --locked
       - run: cargo test --locked --no-default-features
       - run: cargo test --locked --features cli
+      # The CLI without `rand`: the generation modes and everything reaching them
+      # must compile out rather than fail to build.
+      - run: cargo test --locked --no-default-features --features cli
       - run: cargo test --locked --profile release-test
       - name: Verify documentation references
         run: |

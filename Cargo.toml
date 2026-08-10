@@ -30,14 +30,32 @@ include = [
     "/rusqsieve.pc.in",
 ]
 
+# Feature and target gates are load-bearing on this crate's public API — `random_prime` exists only
+# on native builds with `rand` — so docs.rs is told to build the gated surface and to annotate it.
+[package.metadata.docs.rs]
+features = ["cli", "rand"]
+targets = ["x86_64-unknown-linux-gnu"]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [lib]
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [features]
-default = ["cli"]
+default = ["cli", "rand"]
 cli = []
+# Operating-system entropy for `Natural::random_prime`. The dependency is declared per target below,
+# so a wasm32 build does not acquire it even with the feature on.
+rand = ["dep:rand"]
 wasm-simd128 = []
 fuzzing = []
+
+# `rand` is scoped to exactly the targets `random_prime` compiles for. `wasm32-unknown-unknown` is
+# neither unix nor windows, so the wasm artifacts — where every kilobyte is a shipping gate — never
+# see this tree even when a dependent enables the feature for its native build.
+[target.'cfg(any(unix, windows))'.dependencies]
+rand = { version = "0.10.2", default-features = false, features = [
+    "thread_rng",
+], optional = true }
 
 
 [[bin]]

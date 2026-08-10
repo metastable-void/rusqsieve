@@ -14,11 +14,27 @@ enum ProgressMode {
     Never,
 }
 
+/// What to generate instead of factoring. Generation replaces the factorization entirely: nothing
+/// is read from stdin, since there is no input to read.
+#[cfg(feature = "rand")]
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Generate {
+    Prime(usize),
+    Rsa(usize),
+}
+
 struct Options {
     progress: ProgressMode,
     threads: Option<usize>,
     ecm: bool,
+    #[cfg(feature = "rand")]
+    generate: Option<Generate>,
 }
+
+/// The width the CLI generates at. Naming the type applies `Natural`'s default `PARTS_64`, which is
+/// what `BITS` has to report — the generator's ceiling is the capacity, not a constant.
+#[cfg(feature = "rand")]
+type Wide = Natural;
 
 fn main() {
     if let Err(error) = run() {
@@ -30,6 +46,10 @@ fn main() {
 fn run() -> Result<(), String> {
     let started = Instant::now();
     let options = parse_options()?;
+    #[cfg(feature = "rand")]
+    if let Some(request) = options.generate {
+        return generate(request, &options);
+    }
     let mut text = String::new();
     io::stdin()
         .read_to_string(&mut text)
@@ -54,8 +74,7 @@ fn run() -> Result<(), String> {
     // factors is ordinary work; a wide hard semiprime is rejected by the engine with a message
     // naming the composite's bit length.
 
-    let show_progress = options.progress == ProgressMode::Always
-        || options.progress == ProgressMode::Auto && io::stderr().is_terminal();
+    let show_progress = show_progress(&options);
     let thread_count = options.threads.unwrap_or_else(default_parallelism);
 
     if show_progress {
@@ -167,6 +186,75 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
+fn show_progress(options: &Options) -> bool {
+    options.progress == ProgressMode::Always
+        || options.progress == ProgressMode::Auto && io::stderr().is_terminal()
+}
+
+/// Writes generated values to stdout, one decimal per line, so `--gen-rsa BITS | qs-factor` is a
+/// complete round trip. The two primes behind a modulus are diagnostics and go to stderr with
+/// everything else that is not the answer, and only when progress is on — stdout stays exactly one
+/// integer either way.
+#[cfg(feature = "rand")]
+fn generate(request: Generate, options: &Options) -> Result<(), String> {
+    let announce = show_progress(options);
+    match request {
+        Generate::Prime(bits) => {
+            let prime = Wide::random_prime(bits).map_err(|error| error.to_string())?;
+            println!("{prime}");
+        }
+        Generate::Rsa(bits) => {
+            // Each half needs room for two *distinct* primes once the leading pair is padded, and
+            // five bits is where that starts: the padding leaves {29, 31}. Below it every draw of
+            // that width is the same value, and `p * p` is not an RSA modulus — a square root
+            // factors it without any of this.
+            const MIN_HALF_BITS: usize = 5;
+            if bits < 2 * MIN_HALF_BITS {
+                return Err(format!(
+                    "--gen-rsa needs at least {} bits for two distinct prime halves",
+                    2 * MIN_HALF_BITS
+                ));
+            }
+            if bits > Wide::BITS {
+                return Err(format!(
+                    "--gen-rsa supports at most {} bits, the integer capacity",
+                    Wide::BITS
+                ));
+            }
+            // An odd width splits unevenly. Both leading bits of each half are set, so the product
+            // is exactly `bits` wide for either split and the modulus needs no rejection loop.
+            let (high, low) = (bits - bits / 2, bits / 2);
+            let mut p = Wide::random_prime(high).map_err(|error| error.to_string())?;
+            let mut q = Wide::random_prime(low).map_err(|error| error.to_string())?;
+            // Only reachable at the narrowest widths, where the candidate set is a handful of
+            // values. At 5 bits a collision is a coin flip, so the bound is generous rather than
+            // tight; at any realistic width the loop never runs.
+            let mut redraws = 0;
+            while p == q {
+                if redraws == 64 {
+                    return Err(format!(
+                        "could not draw two distinct {low}-bit primes; widen --gen-rsa"
+                    ));
+                }
+                q = Wide::random_prime(low).map_err(|error| error.to_string())?;
+                redraws += 1;
+            }
+            if p > q {
+                core::mem::swap(&mut p, &mut q);
+            }
+            let modulus = p
+                .checked_mul(&q)
+                .ok_or_else(|| "modulus exceeded the integer capacity".to_string())?;
+            println!("{modulus}");
+            if announce {
+                eprintln!("p = {p}");
+                eprintln!("q = {q}");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn default_parallelism() -> usize {
     std::thread::available_parallelism().map_or(1, usize::from)
 }
@@ -179,6 +267,8 @@ fn parse_options() -> Result<Options, String> {
     let mut progress = ProgressMode::Auto;
     let mut threads = None;
     let mut ecm = false;
+    #[cfg(feature = "rand")]
+    let mut generate = None;
     let mut args = std::env::args().skip(1);
     while let Some(argument) = args.next() {
         match argument.as_str() {
@@ -207,6 +297,23 @@ fn parse_options() -> Result<Options, String> {
                 };
             }
             "--enable-ecm" => ecm = true,
+            #[cfg(feature = "rand")]
+            "--gen-prime" | "--gen-rsa" => {
+                if generate.is_some() {
+                    return Err("--gen-prime and --gen-rsa are mutually exclusive".into());
+                }
+                let value = args
+                    .next()
+                    .ok_or_else(|| format!("{argument} requires a bit count"))?;
+                let bits = value
+                    .parse::<usize>()
+                    .map_err(|_| format!("{argument} requires a bit count, not {value:?}"))?;
+                generate = Some(if argument == "--gen-prime" {
+                    Generate::Prime(bits)
+                } else {
+                    Generate::Rsa(bits)
+                });
+            }
             "-h" | "--help" => {
                 println!(
                     "Usage: qs-factor [OPTIONS]\n\
@@ -217,6 +324,17 @@ fn parse_options() -> Result<Options, String> {
                        --enable-ecm\n  \
                        -h, --help"
                 );
+                // Generation reads no input, so it is a mode rather than an option; keep it in its
+                // own block instead of implying it composes with the factoring flags.
+                #[cfg(feature = "rand")]
+                println!(
+                    "\nGeneration modes (write to stdout, read no input):\n  \
+                       --gen-prime BITS  a random prime of exactly BITS bits (2..={capacity})\n  \
+                       --gen-rsa BITS    a random RSA modulus of exactly BITS bits: two\n                    \
+                        distinct primes of about BITS/2 each (10..={capacity}).\n                    \
+                        The primes go to stderr under --progress always.",
+                    capacity = Wide::BITS
+                );
                 std::process::exit(0)
             }
             _ => return Err(format!("unknown argument: {argument}")),
@@ -226,5 +344,7 @@ fn parse_options() -> Result<Options, String> {
         progress,
         threads,
         ecm,
+        #[cfg(feature = "rand")]
+        generate,
     })
 }
