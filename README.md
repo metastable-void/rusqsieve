@@ -9,14 +9,15 @@ independent Web Workers without shared memory.
 > realistic balanced semiprimes in its 192–256-bit target range, established
 > through cross-factorizer testing on multiple mobile devices.**
 
-Version 0.4 exposes a deliberately small, safe Rust API and an opaque native C
+Version 0.5 exposes a deliberately small, safe Rust API and an opaque native C
 ABI. SIQS relations, matrix kernels, worker packets, scheduler state, primality
 policy, and mutable limbs remain private implementation details.
 
 ## Performance status
 
 On the fixed, factor-verified corpus, the 2026-07-31 release gate and subsequent
-high-digit tuning measured:
+high-digit tuning measured — figures the 2026-08-10 gate re-verified at parity,
+0.5 having changed nothing on the path a balanced semiprime takes:
 
 - native single-thread performance that beats FLINT's QSieve on every measured
   tier from 160 through 240 bits;
@@ -165,7 +166,7 @@ on no dependency from it either way. Like everything else here it is
 variable-time, so it is for test vectors and challenge inputs, not key material.
 
 All supported public items are covered by rustdoc, enforced with
-`deny(missing_docs)`. The complete 0.4 contract and implementation architecture
+`deny(missing_docs)`. The complete 0.5 contract and implementation architecture
 are documented in [SPEC.md](SPEC.md); breaking changes from 0.1 are summarized
 in [CHANGELOG.md](CHANGELOG.md).
 
@@ -420,10 +421,12 @@ and both scalar and SIMD128 modules.
 
 Pass target triples as arguments to build a subset. Run
 `./build-release.sh --help` for the supported list and environment overrides.
-The 0.4 release gate built and integrity-checked all eight archives, executed
-the GNU and musl x86-64 CLIs, linked the C smoke program against the packaged
-static and shared libraries, and verified the shipped frontend in real
-Chromium.
+The 0.5 release gate built and integrity-checked all eight archives, executed
+the GNU and musl x86-64 CLIs from them, and linked the C smoke program against
+the packaged static and shared libraries. `SDKROOT` may be given as an absolute
+or a relative path; the script hands zig the relative form either way, because
+zig resolves the macOS syslibroot's library search paths inside that root and an
+absolute path is otherwise prefixed onto itself.
 
 ## License
 

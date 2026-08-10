@@ -2,7 +2,7 @@
 // hands hard composites to a pool of wasm Web Workers running the quadratic sieve,
 // with the pool sized to navigator.hardwareConcurrency.
 import { loadModule, bytesToBigInt } from "./abi.js";
-import { normalizeNumberText, checkInput } from "./input.js";
+import { normalizeNumberText, checkInput, MAX_INPUT_BITS } from "./input.js";
 import { trialDivide, isPrime, perfectPower, pollardBrent, pollardBrentSliced, groupFactors, rsaNumber, bitLength } from "./numtheory.js";
 
 const SIMD_WASM_URL = new URL("./rusqsieve-simd.wasm", import.meta.url);
@@ -16,13 +16,15 @@ const BATCH = 2;
 //
 // Input width alone no longer limits a run: the number is peeled with BigInt trial division,
 // perfect-power detection, Pollard-Brent and curves first, and only the hard composite that
-// survives is range-limited. `MAX_INPUT_BITS` bounds what `Natural` can hold and lives with the
-// rest of the field's rules in `input.js`; the sieve's own ceiling arrives from the coordinator as
-// `maxSiqsBits`.
+// survives is range-limited. So there are two widths, and both come from the engine that will
+// actually run rather than from a constant here: `maxSiqsBits` bounds the composite SIQS accepts,
+// and `maxInputBits` bounds what `Natural` can represent at all. The second is the larger.
 //
-// Set from the coordinator's ready message; the fallback matches `engine::MAX_SIQS_BITS` and is
-// only used if a runtime somehow reports nothing.
+// Both are set from the coordinator's ready message. The fallbacks match `engine::MAX_SIQS_BITS`
+// and `PARTS * 64`, and are used before boot completes — the number field has to judge what is
+// typed while the module is still loading — and if a runtime somehow reports nothing.
 let maxSiqsBits = 400;
+let maxInputBits = MAX_INPUT_BITS;
 const BOOT_TIMEOUT_MS = 30_000;
 // A hard wall-clock limit rejects large inputs that are still making useful
 // progress. Only abandon a run when the whole worker pool and coordinator have
@@ -99,10 +101,15 @@ async function boot() {
     workers = nextWorkers;
     wasmModule = module;
     runtimeReady = true;
-    // Take the sieve's range from the engine that will actually run, so the UI limit and the
-    // coordinator's own check can never drift apart across a rebuild.
+    // Take both widths from the engine that will actually run, so the UI limits and the module's
+    // own checks can never drift apart across a rebuild — including one that changes `PARTS`.
     if (Number.isInteger(coordinatorReady.maxSiqsBits) && coordinatorReady.maxSiqsBits > 0) {
       maxSiqsBits = coordinatorReady.maxSiqsBits;
+    }
+    if (Number.isInteger(coordinatorReady.maxInputBits) && coordinatorReady.maxInputBits > 0) {
+      maxInputBits = coordinatorReady.maxInputBits;
+      // A field judged against the fallback may now be wrong in either direction.
+      updateInputInfo();
     }
     els.workers.textContent =
       `${nWorkers} worker${nWorkers === 1 ? "" : "s"} · ${wasmFlavor} · ` +
@@ -157,7 +164,7 @@ function waitForWorkerReady(worker, module, requireAbi, signal) {
       if (data?.type === "error") {
         finish(new Error(data.error || "worker initialization failed"));
       } else if (data?.type === "ready") {
-        if (requireAbi && data.abi !== 5) {
+        if (requireAbi && data.abi !== 6) {
           finish(new Error(`unsupported rusqsieve wasm ABI ${String(data.abi)}`));
         } else {
           finish(null, data);
@@ -862,7 +869,7 @@ function render(grouped, original, seconds) {
 function updateInputInfo() {
   if (composing) return;
   const text = normalizeNumberText(els.input.value);
-  const { ok, message } = checkInput(text);
+  const { ok, message } = checkInput(text, maxInputBits);
   // A disabled button cannot raise a validation bubble, so the reason goes in the readout line the
   // user is already watching; `reportValidity` covers the case where they try to proceed anyway.
   if (message) {
@@ -917,7 +924,7 @@ async function run() {
   // button was disabled by. It is re-checked rather than assumed because `run` is reachable from
   // the keyboard as well, and because a guard the runtime depends on should not live only in a
   // disabled attribute.
-  const { ok, message } = checkInput(text);
+  const { ok, message } = checkInput(text, maxInputBits);
   if (!ok) {
     if (message) {
       els.status.textContent = message;

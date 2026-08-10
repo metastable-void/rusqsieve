@@ -11,7 +11,9 @@
 // usage: node tools/browser-arch-check.mjs [DECIMAL] [WORKERS]
 import { readFile } from "node:fs/promises";
 import { Worker } from "node:worker_threads";
+import assert from "node:assert/strict";
 import { bytesToBigInt } from "../web/abi.js";
+import { MAX_INPUT_BITS } from "../web/input.js";
 
 // A balanced semiprime from the test corpus: 21293688545713669 * 31385813854515511.
 // Must be a genuine sieve input — this driver hands it straight to the engine, unlike
@@ -33,14 +35,34 @@ const ready = (w, cmd) =>
   });
 
 const coord = spawn("./node-coordinator-shim.mjs");
-const abi = (await ready(coord, { cmd: "init", module })).abi;
+const coordinatorReady = await ready(coord, { cmd: "init", module });
+const abi = coordinatorReady.abi;
+
+// The two widths the module now publishes, checked against each other and against the fallback the
+// number field uses before any module has loaded. Nothing compared that fallback to `PARTS` before
+// `qs_max_input_bits` existed, so a build with a different width would have been fed values it
+// cannot represent and the field would have accepted them.
+const { maxInputBits, maxSiqsBits } = coordinatorReady;
+assert.equal(
+  maxInputBits,
+  MAX_INPUT_BITS,
+  `module reports ${maxInputBits}-bit storage; web/input.js falls back to ${MAX_INPUT_BITS}`,
+);
+assert.ok(
+  Number.isInteger(maxSiqsBits) && maxSiqsBits > 0 && maxSiqsBits < maxInputBits,
+  `sieve ceiling ${maxSiqsBits} must be a positive width below the ${maxInputBits}-bit storage limit`,
+);
+
 const workers = [];
 for (let i = 0; i < nWorkers; i++) {
   const w = spawn("./node-worker-shim.mjs");
   await ready(w, { cmd: "init", module });
   workers.push(w);
 }
-console.log(`ABI v${abi}, ${nWorkers} sieve workers + 1 coordinator worker`);
+console.log(
+  `ABI v${abi}, ${nWorkers} sieve workers + 1 coordinator worker, ` +
+    `${maxSiqsBits}-bit sieve ceiling, ${maxInputBits}-bit storage`,
+);
 
 const BATCH = 2;
 // Read from the session rather than hard-coded: the engine scales the family budget with input

@@ -44,6 +44,37 @@ die() {
     exit 1
 }
 
+# Path to $1 expressed relative to directory $2, both absolute. POSIX-only: `realpath
+# --relative-to` is GNU, and this script has to run on the BSD and macOS hosts it builds for.
+relative_path() {
+    rel_target=$1
+    rel_base=$2
+    rel_prefix=''
+    rel_rest=''
+    while :; do
+        if [ "$rel_base" = '/' ]; then
+            rel_rest=${rel_target#/}
+            break
+        fi
+        case "$rel_target" in
+            "$rel_base")
+                break
+                ;;
+            "$rel_base"/*)
+                rel_rest=${rel_target#"$rel_base"/}
+                break
+                ;;
+        esac
+        rel_base=$(dirname "$rel_base")
+        rel_prefix="../$rel_prefix"
+    done
+    if [ -z "$rel_prefix$rel_rest" ]; then
+        printf '.'
+    else
+        printf '%s' "$rel_prefix$rel_rest"
+    fi
+}
+
 usage() {
     cat <<'EOF'
 Usage: ./build-release.sh [TARGET ...]
@@ -427,18 +458,26 @@ for target in $TARGETS; do
             need_command cargo-zigbuild
             [ -n "${SDKROOT:-}" ] ||
                 die "SDKROOT must name an Apple SDK when building aarch64-apple-darwin"
-            case "$SDKROOT" in
-                /*) ;;
-                *)
-                    sdkroot_input=$SDKROOT
-                    SDKROOT=$(
-                        CDPATH='' cd -P "$SDKROOT" 2>/dev/null
-                        pwd
-                    ) || die "SDKROOT is not a directory: $sdkroot_input"
-                    export SDKROOT
-                    ;;
-            esac
-            [ -d "$SDKROOT" ] || die "SDKROOT is not a directory: $SDKROOT"
+            sdkroot_input=$SDKROOT
+            sdkroot_absolute=$(
+                CDPATH='' cd -P "$SDKROOT" 2>/dev/null
+                pwd
+            ) || die "SDKROOT is not a directory: $sdkroot_input"
+            [ -d "$sdkroot_absolute/usr/lib" ] ||
+                die "SDKROOT does not look like an Apple SDK: $sdkroot_input"
+            # Hand zig a *relative* SDK path, whatever form the caller used.
+            #
+            # zig resolves the macOS syslibroot's library search paths inside that root, so an
+            # absolute SDKROOT is prefixed onto itself: `-L$SDKROOT/usr/lib` is looked for at
+            # `$SDKROOT$SDKROOT/usr/lib`, which does not exist, and the link fails with
+            # "searched paths: none" for every system library it wanted. Relative to the directory
+            # cargo runs in, the join happens once and resolves.
+            #
+            # This was invisible until the crate gained a dependency that links an SDK library at
+            # all. `libc` — pulled in by `rand` — emits `#[link(name = "iconv")]` on Apple; before
+            # that the dependency tree was empty and the link asked the SDK for nothing.
+            SDKROOT=$(relative_path "$sdkroot_absolute" "$PWD")
+            export SDKROOT
             ;;
     esac
 done

@@ -8,15 +8,22 @@
 import { validateDecimalInput } from "./abi.js";
 import { bitLength } from "./numtheory.js";
 
-// What `Natural` can hold: PARTS = 16, so 1024 bits. Input width alone does not limit a *run* —
-// the number is peeled with trial division, perfect-power detection, Pollard-Brent and curves
-// first, and only the hard composite that survives meets the sieve's own ceiling — but nothing in
-// this crate can represent a value past this one, so it is the field's hard limit.
+// What `Natural` can hold. Input width alone does not limit a *run* — the number is peeled with
+// trial division, perfect-power detection, Pollard-Brent and curves first, and only the hard
+// composite that survives meets the sieve's own ceiling — but nothing in this crate can represent a
+// value past this one, so it is the field's hard limit.
+//
+// This is a fallback, not the authority: the field has to judge what is typed before any module has
+// finished loading, so it needs an answer with no runtime to ask. Once the coordinator reports the
+// module's own `qs_max_input_bits`, `index.js` passes that in and this value stops being consulted.
+// It matches `PARTS = 16`, the only width this project ships.
 export const MAX_INPUT_BITS = 1024;
-// 1024 · log10(2), rounded up. A digit count is not a bit count, so this is a precheck that keeps a
-// pasted megabyte of digits from becoming a BigInt purely to be refused; the bit-length test below
-// it is the authority.
-export const MAX_DECIMAL_DIGITS = 309;
+// Bits to decimal digits, rounded up. A digit count is not a bit count, so this is a precheck that
+// keeps a pasted megabyte of digits from becoming a BigInt purely to be refused; the bit-length test
+// below it is the authority. Derived rather than written down, because the bound it derives from is
+// now whatever the loaded module reports.
+export const decimalDigitsFor = (bits) => Math.ceil(bits * Math.LOG10E * Math.LN2);
+export const MAX_DECIMAL_DIGITS = decimalDigitsFor(MAX_INPUT_BITS);
 
 // Fold what people actually type into what the parser reads.
 //
@@ -39,7 +46,11 @@ export const normalizeNumberText = (text) =>
 // An empty box is not an error to show. Nobody should be told off for a box they have not filled
 // in yet, but it is not proceedable either, which is what the empty message alongside `ok: false`
 // says.
-export function checkInput(text) {
+// `maxBits` is the loaded module's `qs_max_input_bits` once one is loaded, and [`MAX_INPUT_BITS`]
+// before that. Taking it as an argument is what keeps the field and the runtime from disagreeing
+// across a rebuild that changes `PARTS`.
+export function checkInput(text, maxBits = MAX_INPUT_BITS) {
+  const maxDigits = decimalDigitsFor(maxBits);
   if (text.length === 0) return { ok: false, message: "" };
   if (!/^\d+$/u.test(text)) {
     // Normalization has already folded full-width ０-９ and removed every kind of space, so this is
@@ -51,22 +62,22 @@ export function checkInput(text) {
     };
   }
   const significant = text.replace(/^0+/u, "") || "0";
-  if (significant.length > MAX_DECIMAL_DIGITS) {
+  if (significant.length > maxDigits) {
     return {
       ok: false,
       message:
-        `That is ${significant.length} digits. This build holds at most ${MAX_INPUT_BITS} bits, ` +
-        `which is ${MAX_DECIMAL_DIGITS} digits.`,
+        `That is ${significant.length} digits. This build holds at most ${maxBits} bits, ` +
+        `which is ${maxDigits} digits.`,
     };
   }
   try {
-    validateDecimalInput(significant, MAX_INPUT_BITS);
+    validateDecimalInput(significant, maxBits);
   } catch {
     const value = BigInt(significant);
     if (value <= 0n) return { ok: false, message: "Enter a positive whole number." };
     return {
       ok: false,
-      message: `That is a ${bitLength(value)}-bit number. This build holds at most ${MAX_INPUT_BITS} bits.`,
+      message: `That is a ${bitLength(value)}-bit number. This build holds at most ${maxBits} bits.`,
     };
   }
   return { ok: true, message: "" };

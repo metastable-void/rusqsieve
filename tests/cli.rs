@@ -171,6 +171,35 @@ fn cli_keeps_the_primes_off_a_quiet_generation() {
     assert_eq!(String::from_utf8(output.stdout).unwrap().lines().count(), 1);
 }
 
+/// A closed pipe is an ordinary way to stop reading — `qs-factor --gen-rsa 512 | head -1` — and the
+/// factoring path already treats it as the end of output rather than a failure. Generation must
+/// agree: `println!` panics on `EPIPE`, which would exit 101 with a panic message where the rest of
+/// the tool exits 0. The width is chosen so generation is slow enough for the read end to be closed
+/// first; if the race is ever lost the write simply succeeds and the assertions still hold.
+#[cfg(feature = "rand")]
+#[test]
+fn cli_generation_survives_a_closed_stdout() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_qs-factor"))
+        .args(["--gen-prime", "1024"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take().expect("stdout was piped"));
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.contains("panicked"),
+        "generation panicked: {stderr}"
+    );
+    assert!(
+        output.status.success(),
+        "closed stdout gave status {:?}: {stderr}",
+        output.status.code()
+    );
+}
+
 #[cfg(feature = "rand")]
 #[test]
 fn cli_rejects_unusable_generation_widths() {

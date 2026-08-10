@@ -11,7 +11,7 @@ const WASM =
   process.env.RUSQSIEVE_WASM || "target/wasm-scalar/wasm32-unknown-unknown/release/rusqsieve.wasm";
 const module = await WebAssembly.compile(await readFile(WASM));
 const exports = (await WebAssembly.instantiate(module, {})).exports;
-assert.equal(exports.qs_abi_version(), 5, "the ecm worker requires wasm ABI 5");
+assert.equal(exports.qs_abi_version(), 6, "the ecm worker requires wasm ABI 6");
 assert.equal(typeof exports.qs_ecm, "function", "wasm module exports no qs_ecm");
 assert.ok(exports.qs_ecm_default_b1(512, 1) > 0, "no default B1 for a 512-bit composite");
 assert.ok(exports.qs_ecm_default_curves(512, 1) > 0, "no default curve count");
@@ -55,4 +55,4 @@ await assert.rejects(
   /positive|decimal|rejected/,
   "the worker accepted an unusable modulus",
 );
-console.log("ok: ecm worker rejects an unusable modulus and reports ABI 5");
+console.log("ok: ecm worker rejects an unusable modulus and reports ABI 6");

@@ -17,7 +17,14 @@ use std::cell::RefCell;
 // 5 adds `qs_ecm` and its two default-bound queries. The frontend runs curves on any composite the
 // sieve refuses, so a module without them would silently lose the only stage that can factor a wide
 // number with a 25-digit factor.
-const ABI_VERSION: u32 = 5;
+//
+// 6 adds `qs_max_input_bits`. The sieve ceiling has been readable since v3, but the *storage* width
+// was not, so the glue carried its own `1024` in three places — the number field and both deep-stage
+// workers — that no build step compared against `PARTS`. A module built with a different `PARTS`
+// would have been fed values it cannot represent, and the failure would have surfaced as a generic
+// setup error from the runtime rather than as a refusal from the field. The glue now reads it, so
+// pairing it with a module that cannot answer must be rejected rather than tolerated.
+const ABI_VERSION: u32 = 6;
 const MAX_PACKET: usize = 16 * 1024 * 1024;
 type WasmNatural = Natural;
 struct Slot<T> {
@@ -122,6 +129,20 @@ pub extern "C" fn qs_abi_version() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn qs_max_siqs_bits() -> u32 {
     engine::MAX_SIQS_BITS as u32
+}
+/// Widest value this module can represent at all: `PARTS * 64`.
+///
+/// Distinct from [`qs_max_siqs_bits`] and larger than it. The sieve's ceiling bounds the hard
+/// composite that reaches SIQS, while this bounds every integer that crosses the ABI — a wide
+/// number made of small factors is ordinary work for the peeling stages and never meets the sieve
+/// ceiling, but nothing here can hold a value past this one. The glue needs both: one to refuse
+/// input, the other to explain why a run stopped.
+///
+/// Read from [`WasmNatural`] rather than restated, so a build with a different `PARTS` reports what
+/// it actually compiled with.
+#[unsafe(no_mangle)]
+pub extern "C" fn qs_max_input_bits() -> u32 {
+    WasmNatural::BITS as u32
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn qs_alloc(size: u32, align: u32) -> u32 {

@@ -1,12 +1,12 @@
-# rusqsieve 0.4 implementation specification
+# rusqsieve 0.5 implementation specification
 
 This document specifies the supported behavior and current architecture of
-rusqsieve 0.4, release-verified on 2026-08-01. It describes the implementation
+rusqsieve 0.5, release-verified on 2026-08-10. It describes the implementation
 that is shipped, not an aspirational module layout or a compatibility promise
 for private internals.
 
 Normative requirements use **must**. Descriptions of tuning and implementation
-strategy document the 0.4 release and may change in later compatible releases
+strategy document the 0.5 release and may change in later compatible releases
 when observable behavior is preserved.
 
 ## 1. Purpose and scope
@@ -26,7 +26,7 @@ The factorization pipeline combines trial division, probable-prime testing,
 perfect-power detection, Pollard–Brent rho, the elliptic curve method, and a
 self-initializing quadratic sieve (SIQS).
 
-The following are explicitly outside the 0.4 scope:
+The following are explicitly outside the 0.5 scope:
 
 - the General Number Field Sieve;
 - constant-time or side-channel-resistant arithmetic;
@@ -47,7 +47,7 @@ composite is not that shape.
 
 ### 2.1 Supported public interfaces
 
-The supported interfaces in 0.4 are:
+The supported interfaces in 0.5 are:
 
 1. the items re-exported from `src/lib.rs`;
 2. the factor/result functions, ABI query, status formatter, and opaque type
@@ -59,7 +59,7 @@ The supported interfaces in 0.4 are:
 Everything else in `src/` is private implementation detail even when an
 internal item uses Rust's `pub` visibility inside its private module.
 
-Patch releases in the 0.4 series may retune parameters, change internal
+Patch releases in the 0.5 series may retune parameters, change internal
 representations, add non-exhaustive error/progress variants, or replace private
 algorithms. They must not expose invalid relation, matrix, pointer, or scheduler
 states through the safe Rust API.
@@ -219,7 +219,7 @@ calls.
 
 ### 4.3 Configuration
 
-`FactorConfig` is an owned, encapsulated configuration. In 0.4 its supported
+`FactorConfig` is an owned, encapsulated configuration. In 0.5 its supported
 controls are:
 
 - `parallelism()` / `with_parallelism(...)`;
@@ -589,7 +589,7 @@ kernel through these different schedulers.
 Matrix columns correspond to combined relations. Rows correspond to the sign
 and factor-base-prime exponent parities.
 
-The 0.4 solver is:
+The 0.5 solver is:
 
 1. sparse structured elimination, including singleton removal and deterministic
    low-weight row elimination through weight six;
@@ -793,6 +793,7 @@ The browser frontend relies on:
 ```text
 qs_abi_version
 qs_max_siqs_bits
+qs_max_input_bits
 qs_alloc
 qs_dealloc
 qs_buffer_pointer
@@ -812,11 +813,24 @@ qs_coord_extract
 qs_coord_free
 ```
 
-The Wasm ABI version is 5. Version 3 added `qs_max_siqs_bits` and
-`qs_coord_family_budget`, version 4 `qs_rho`, and version 5 `qs_ecm` with its two
-default-bound queries; the reference glue depends on all of them rather than
-duplicating or working around them, so an older module paired with current glue
-is rejected at initialization instead of faulting on a missing export.
+The Wasm ABI version is 6. Version 3 added `qs_max_siqs_bits` and
+`qs_coord_family_budget`, version 4 `qs_rho`, version 5 `qs_ecm` with its two
+default-bound queries, and version 6 `qs_max_input_bits`; the reference glue
+depends on all of them rather than duplicating or working around them, so an
+older module paired with current glue is rejected at initialization instead of
+faulting on a missing export.
+
+The module publishes both of its widths, and they are different things.
+`qs_max_siqs_bits` is the widest composite SIQS accepts; `qs_max_input_bits` is
+`PARTS * 64`, the widest value that can cross the ABI at all, and is the larger
+of the two. A number above the sieve ceiling but within storage is ordinary work
+for the peeling stages, so the frontend must refuse input on the second and
+explain a stopped run with the first. Neither may be restated in the glue: the
+coordinator reports both in its ready message, and
+`tools/browser-arch-check.mjs` asserts the module's storage width against the
+fallback `web/input.js` uses before any module has loaded, so a build with a
+different `PARTS` fails the check rather than reaching a field that would accept
+values it cannot represent.
 
 `qs_rho(n_pointer, n_length, budget, first_constant, constant_count)` runs a
 bounded Pollard–Brent over the decimal composite `n` and returns a packet of
@@ -905,6 +919,11 @@ The two are mutually exclusive. Each writes exactly one decimal to stdout, so
 `--progress always` the two primes behind a modulus are written to stderr as
 `p = ` and `q = ` lines; otherwise stderr stays empty. Both widths are validated
 against §5.1 and rejected with a nonzero exit status.
+
+A reader that closes the pipe must end the run with status zero, as it does for
+factor output. This is a requirement rather than a default: stdout is a
+`LineWriter`, so a newline flushes immediately and `EPIPE` is raised inside the
+write, which `println!` turns into a panic and a nonzero status.
 
 ## 13. Build, installation, and release packaging
 
@@ -1046,7 +1065,7 @@ same-browser competitor protocol described there.
 
 ## 17. Current limitations and future work
 
-The 0.4 release is optimized for balanced semiprimes. Its principal known gaps
+The 0.5 release is optimized for balanced semiprimes. Its principal known gaps
 are:
 
 - ~~a world-class, completely opt-in ECM for non-RSA numbers~~ — **implemented**

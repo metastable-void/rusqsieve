@@ -155,6 +155,53 @@ including 1.979 s through sieving and 0.246 s for linear algebra/extraction.
 Every row returned factor-verified output. At this revision the scalar and
 SIMD Wasm modules are 196,216 and 202,334 bytes.
 
+## 0.5 release-gate measurements
+
+The 0.5.0 source and artifacts were verified on 2026-08-10, Rust 1.97.1 and Node 24.15, on the
+x86-64 Xeon 8259CL reference host.
+
+**Balanced-semiprime parity.** 0.5 changes nothing on the path a balanced semiprime takes, and the
+gate is the proof rather than the claim: the whole corpus was run against a binary built from the
+commit before the release work, interleaved with alternating order, median of three after a warm-up,
+`--threads 8`.
+
+| input | before | 0.5.0 | delta |
+|---|---:|---:|---:|
+| 216-bit balanced | 1.477 s | 1.471 s | −0.4% |
+| 224-bit balanced | 2.519 s | 2.516 s | −0.1% |
+| 232-bit balanced | 5.029 s | 5.005 s | −0.5% |
+| 240-bit balanced | 6.585 s | 6.553 s | −0.5% |
+| 256-bit balanced | 17.399 s | 17.334 s | −0.4% |
+| 272-bit balanced | 51.443 s | 51.043 s | −0.8% |
+| 288-bit balanced | 156.053 s | 156.044 s | −0.0% |
+
+Every delta is host noise around an identical code path. Note that these are single-run wall times
+through the release CLI at eight threads, not the tuned worker counts the headline figures use.
+
+**Wasm size.** The shipped modules are 368,166 bytes scalar and 370,259 bytes SIMD, against 196,216
+and 202,334 at the 0.4 gate — an 88% increase, and the largest regression in this release. It buys
+the two stages a browser previously did not have: `qs_rho` over wide moduli and the whole of ECM,
+both of which are what let the frontend finish a composite the sieve refuses. Startup is unchanged
+in the Node harness. Size is a shipping gate for the browser (§16), so this is the number to beat
+next, not an accepted cost.
+
+**Prime generation.** New in 0.5, measured through the release CLI: a 1024-bit prime in 0.08 s, a
+1024-bit RSA modulus in 0.06 s, 512-bit in under 0.02 s.
+
+**Correctness.** Every generation width 2 through 128 was factored back to itself, and every
+`--gen-rsa` width 10 through 100 factored back to exactly the two primes reported — 218 round trips
+through the engine. The 309-entry factorization corpus, the slow above-128-bit tier, and the deep
+rho/ECM tiers all pass. Formatting, warnings-denied Clippy and rustdoc, the default, all-feature,
+no-default, and CLI-without-`rand` test matrices, `cargo package`, the C ABI smoke test, and the
+scalar and SIMD Worker protocol checks all pass at ABI v6.
+
+**Archives.** All eight supported targets build and pass gzip and tar integrity checks. The GNU and
+musl x86-64 CLIs were executed from their archives, factoring a known input and round-tripping
+`--gen-rsa 128` back through themselves; the packaged `aarch64-apple-darwin` CLI and dylib were
+confirmed to be Mach-O arm64. The Apple archive needed a fix to `build-release.sh` first: see the
+changelog for why an absolute `SDKROOT` had stopped working the moment the crate acquired its first
+dependency.
+
 ## Reproducible rusqsieve harness
 
 `tools/wasm-bench.mjs` runs the browser architecture under Node/V8: one coordinator Wasm instance,

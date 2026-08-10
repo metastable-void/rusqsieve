@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 — Unreleased
+## 0.5.0 — 2026-08-10
 
 - Added `Natural::<P>::random_prime(bits)`, which draws a random probable prime
   of exactly `bits` bits. Acceptance is `is_probable_prime` under
@@ -40,13 +40,63 @@
   round trip; `--gen-rsa` needs at least 10 bits, below which one half has a
   single candidate and the two primes cannot be distinct. The primes behind a
   modulus are diagnostics and appear on stderr only under `--progress always`,
-  which is what keeps the pipe a real factorization rather than a lookup.
+  which is what keeps the pipe a real factorization rather than a lookup. A
+  closed pipe — `--gen-rsa 512 | head -1` — ends the run at status 0 like the
+  factoring path, rather than the panic and status 101 `println!` produces: stdout
+  is a `LineWriter`, so the trailing newline flushes inside the macro and `EPIPE`
+  surfaces there.
+- Fixed the `aarch64-apple-darwin` release build, which this release's own `rand`
+  dependency broke. zig resolves the macOS syslibroot's library search paths
+  inside that root, so an absolute `SDKROOT` is prefixed onto itself and
+  `-L$SDKROOT/usr/lib` is looked for at `$SDKROOT$SDKROOT/usr/lib`; the link then
+  fails with "searched paths: none" for every system library it wanted.
+  `build-release.sh` was canonicalizing `SDKROOT` to an absolute path, so it hit
+  this whichever form the caller passed. It now hands zig a path relative to the
+  directory cargo runs in, and accepts either form. The bug was latent for the
+  crate's whole life and only surfaced now because the dependency tree had been
+  empty: nothing asked the Apple SDK for a library until `libc` arrived under
+  `rand` and emitted `#[link(name = "iconv")]`. Confirmed by building the target
+  at the previous commit, where it still succeeds.
+- Wasm ABI 6 adds `qs_max_input_bits`, the module's `PARTS * 64` storage width.
+  The sieve ceiling has been readable since ABI 3, but the storage width was not,
+  so the glue carried its own `1024` in three places — the number field and both
+  deep-stage workers — that no build step compared against `PARTS`. A module built
+  with a different width would have been handed values it cannot represent, and
+  the failure would have surfaced as a generic setup error from the runtime
+  instead of a refusal from the field. The coordinator now reports both widths in
+  its ready message, the workers read theirs at init, and
+  `tools/browser-arch-check.mjs` asserts the module's width against the fallback
+  `web/input.js` uses before any module has loaded — verified by changing the
+  fallback and watching the check fail. The two are different quantities and both
+  are needed: input is refused on the storage width, and a stopped run is
+  explained by the sieve ceiling, which is the smaller.
 - Gated public API now documents itself as gated. The crate enables `doc_cfg`
   under `--cfg docsrs` and `[package.metadata.docs.rs]` passes it, so
   `random_prime` publishes with "Available on crate feature `rand` and (Unix or
   Windows) only" rather than appearing to be callable by every reader. Note for
   anyone copying the older incantation: `doc_auto_cfg` was removed in Rust 1.92
   and merged into `doc_cfg`, which now covers the automatic case on its own.
+- Completed the 0.5 release gate on Rust 1.97.1 and Node 24.15: formatting,
+  warnings-denied Clippy and rustdoc, the default, all-feature, no-default and
+  CLI-without-`rand` test matrices, the complete 309-entry factorization corpus,
+  the slow above-128-bit and deep rho/ECM tiers, C ABI smoke tests, scalar and
+  SIMD Worker protocol tests at ABI v6, and Cargo package verification all pass.
+  All eight supported release archives build and pass integrity checks; the
+  GNU and musl x86-64 CLIs were executed from their archives and the packaged
+  Apple binaries confirmed to be Mach-O arm64. Balanced-semiprime performance was
+  held to parity against the pre-release commit across the whole 216-to-288-bit
+  corpus, interleaved, median of three — every delta between −0.0% and −0.8%,
+  which is host noise on an identical code path. Not run at this gate, unlike
+  0.4's: the real-Chromium frontend check, which needs a browser harness the
+  release host does not have; the Node Worker protocol checks cover the same glue
+  without a browser.
+- Wasm modules grew to 368,166 bytes scalar and 370,259 SIMD, from 196,216 and
+  202,334 at the 0.4 gate — 88%, and the largest regression in this release. It
+  buys the two stages a browser did not have before, `qs_rho` over wide moduli
+  and the whole of ECM, which together are what let the frontend finish a
+  composite the sieve refuses. Startup is unchanged in the Node harness. Size is
+  a shipping gate for the browser, so this is the number to beat next rather than
+  an accepted cost.
 
 - The number field now fails constraint validation instead of accepting an input
   no build can represent. Past 1024 bits — what `Natural` holds — the control is

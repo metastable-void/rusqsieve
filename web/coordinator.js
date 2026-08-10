@@ -23,11 +23,18 @@ self.onmessage = async ({ data }) => {
       if (ex) throw new Error("coordinator is already initialized");
       ex = await instantiate(data.module);
       const abi = ex.qs_abi_version();
-      if (abi !== 5) throw new Error(`unsupported rusqsieve wasm ABI ${abi}`);
-      // Report the engine's sieve range rather than duplicating it in the UI. The main thread
-      // uses it to reject an over-wide composite with a specific message before spinning up a
-      // run that `qs_coord_new` would refuse anyway.
-      self.postMessage({ type: "ready", abi, maxSiqsBits: ex.qs_max_siqs_bits() });
+      if (abi !== 6) throw new Error(`unsupported rusqsieve wasm ABI ${abi}`);
+      // Report both of the engine's widths rather than duplicating either in the UI. The sieve
+      // range lets the main thread reject an over-wide composite with a specific message before
+      // spinning up a run that `qs_coord_new` would refuse anyway; the storage width is what the
+      // number field refuses on, and it is the larger of the two — a wide number made of small
+      // factors never reaches the sieve at all.
+      self.postMessage({
+        type: "ready",
+        abi,
+        maxSiqsBits: ex.qs_max_siqs_bits(),
+        maxInputBits: ex.qs_max_input_bits(),
+      });
       return;
     }
     if (data.cmd === "new") {

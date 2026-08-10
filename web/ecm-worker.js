@@ -12,9 +12,10 @@
 // returns, and the main thread cancels by terminating the worker.
 import { bytesToBigInt, instantiate, putString, takePacket, validateDecimalInput } from "./abi.js";
 
-// Matches `MAX_INPUT_BITS` in index.js: what `Natural` can hold. The default in `abi.js` is the
-// sieve's 400-bit range, which is the bound this worker exists to work above.
-const MAX_MODULUS_BITS = 1024;
+// What `Natural` can hold, read from the module that will run rather than restated here: the
+// default in `abi.js` is the sieve's 400-bit range, which is the bound this worker exists to work
+// above. Set at init from `qs_max_input_bits`.
+let maxModulusBits = 0;
 
 let ex = null;
 
@@ -26,7 +27,8 @@ self.onmessage = async ({ data }) => {
       if (ex) throw new Error("ecm worker is already initialized");
       ex = await instantiate(data.module);
       const abi = ex.qs_abi_version();
-      if (abi !== 5) throw new Error(`unsupported rusqsieve wasm ABI ${abi}`);
+      if (abi !== 6) throw new Error(`unsupported rusqsieve wasm ABI ${abi}`);
+      maxModulusBits = ex.qs_max_input_bits();
       if (typeof ex.qs_ecm !== "function") throw new Error("wasm module exports no qs_ecm");
       self.postMessage({ type: "ready", gen, abi });
       return;
@@ -36,7 +38,7 @@ self.onmessage = async ({ data }) => {
       if (!Number.isSafeInteger(data.curves) || data.curves <= 0) {
         throw new Error("ecm search requires a positive curve count");
       }
-      const decimal = validateDecimalInput(data.n, MAX_MODULUS_BITS);
+      const decimal = validateDecimalInput(data.n, maxModulusBits);
       const input = putString(ex, decimal);
       let handle;
       try {

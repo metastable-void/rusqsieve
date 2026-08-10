@@ -191,6 +191,22 @@ fn show_progress(options: &Options) -> bool {
         || options.progress == ProgressMode::Auto && io::stderr().is_terminal()
 }
 
+/// Writes one result line, treating a closed pipe as the end of output rather than a failure.
+///
+/// `println!` panics on `EPIPE` — stdout is a `LineWriter`, so a trailing newline flushes
+/// immediately and the error surfaces inside the macro rather than at exit. `qs-factor --gen-rsa
+/// 512 | head -1` is an ordinary way to use this, and the factorization path above already exits 0
+/// on a broken pipe; generation must not exit 101 with a panic message instead.
+#[cfg(feature = "rand")]
+fn emit(value: &Natural) -> Result<(), String> {
+    let stdout = io::stdout();
+    match writeln!(stdout.lock(), "{value}") {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(error) => Err(format!("cannot write stdout: {error}")),
+    }
+}
+
 /// Writes generated values to stdout, one decimal per line, so `--gen-rsa BITS | qs-factor` is a
 /// complete round trip. The two primes behind a modulus are diagnostics and go to stderr with
 /// everything else that is not the answer, and only when progress is on — stdout stays exactly one
@@ -201,7 +217,7 @@ fn generate(request: Generate, options: &Options) -> Result<(), String> {
     match request {
         Generate::Prime(bits) => {
             let prime = Wide::random_prime(bits).map_err(|error| error.to_string())?;
-            println!("{prime}");
+            emit(&prime)?;
         }
         Generate::Rsa(bits) => {
             // Each half needs room for two *distinct* primes once the leading pair is padded, and
@@ -245,7 +261,7 @@ fn generate(request: Generate, options: &Options) -> Result<(), String> {
             let modulus = p
                 .checked_mul(&q)
                 .ok_or_else(|| "modulus exceeded the integer capacity".to_string())?;
-            println!("{modulus}");
+            emit(&modulus)?;
             if announce {
                 eprintln!("p = {p}");
                 eprintln!("q = {q}");
