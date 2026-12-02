@@ -45,6 +45,56 @@ pub(crate) struct FactorTuning {
     /// minutes or hours here deliberately.
     pub(crate) rho_iterations: Option<u64>,
     pub(crate) profile: bool,
+    /// Set through the public [`FactorConfig::with_ecm_budget`], not the CLI tuning overrides, but
+    /// kept here because the tuning is already threaded through every engine node.
+    pub(crate) ecm_budget: Option<EcmBudget>,
+}
+
+/// How much elliptic-curve work to spend on a composite before the sieve: the stage 1 bound `B1`
+/// and the number of curves. Stage 2 runs to `100·B1`.
+///
+/// Each curve finds a prime factor `p` when the group order of the curve modulo `p` is smooth
+/// enough, so a larger `B1` reaches larger factors and more curves make finding one more likely.
+/// The standard levels, from the GMP-ECM documentation, are a good starting point:
+///
+/// | Factor size | `B1` | Curves |
+/// | --- | --- | --- |
+/// | 15 digits | 2,000 | 25 |
+/// | 20 digits | 11,000 | 90 |
+/// | 25 digits | 50,000 | 300 |
+/// | 30 digits | 250,000 | 700 |
+///
+/// This crate's stage 2 is shorter than GMP-ECM's, so a level here is somewhat less likely to
+/// find a factor of the listed size than the table suggests.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct EcmBudget {
+    b1: u64,
+    curves: u32,
+}
+
+impl EcmBudget {
+    /// A budget of `curves` curves with stage 1 bound `b1`, or `None` if either is zero.
+    #[must_use]
+    pub const fn new(b1: u64, curves: u32) -> Option<Self> {
+        if b1 == 0 || curves == 0 {
+            None
+        } else {
+            Some(Self { b1, curves })
+        }
+    }
+
+    /// The stage 1 bound.
+    #[must_use]
+    pub const fn b1(&self) -> u64 {
+        self.b1
+    }
+
+    /// The number of curves.
+    #[must_use]
+    pub const fn curves(&self) -> u32 {
+        self.curves
+    }
 }
 
 /// Configuration for native blocking factorization.
@@ -120,6 +170,32 @@ impl FactorConfig {
         self
     }
 
+    /// The elliptic-curve budget set with [`with_ecm_budget`](Self::with_ecm_budget), if any.
+    #[must_use]
+    pub const fn ecm_budget(&self) -> Option<EcmBudget> {
+        self.tuning.ecm_budget
+    }
+
+    /// Enables the elliptic curve method, as [`with_ecm`](Self::with_ecm) does, and sets how much
+    /// of it to run ahead of the sieve.
+    ///
+    /// The default schedule there is a cheap lottery ticket — 16 curves at `B1 = 2000` below 256
+    /// bits — sized for balanced semiprimes, where no curve can succeed. Callers whose composites
+    /// usually have a medium factor, such as an arbitrary database of unfactored numbers, do better
+    /// spending more: a 25-digit factor of a 70-digit number takes seconds of curves at
+    /// `B1 = 50000` but tens of seconds of sieving.
+    ///
+    /// The budget replaces that cheap schedule wherever it would run. Where the engine commits to
+    /// curves on its own — a composite wider than the sieve accepts, or a wide one already known
+    /// to be unbalanced — its deeper schedule is kept unless this budget's `B1` is larger, so a
+    /// budget never weakens those searches.
+    #[must_use]
+    pub fn with_ecm_budget(mut self, budget: EcmBudget) -> Self {
+        self.ecm = true;
+        self.tuning.ecm_budget = Some(budget);
+        self
+    }
+
     /// Selects deterministic seeded Miller–Rabin witnesses.
     ///
     /// The same seed and input produce the same witnesses on native and Wasm
@@ -163,6 +239,7 @@ impl FactorConfig {
             double_large_prime_bound,
             rho_iterations,
             profile,
+            ecm_budget: self.tuning.ecm_budget,
         };
         self
     }

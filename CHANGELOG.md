@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- Added `EcmBudget` and `FactorConfig::with_ecm_budget`, which turn on the
+  elliptic curve method and set how much of it runs ahead of the sieve: a
+  stage 1 bound `B1` and a curve count, with stage 2 to `100·B1` as before. The
+  budget replaces the cheap 16-curve schedule that `with_ecm(true)` runs below
+  256 bits, which only reaches factors of about 15 digits; where the engine
+  commits to curves on its own, above the sieve's ceiling or on a wide composite
+  known to be unbalanced, its deeper schedule is kept unless the budget's `B1`
+  is larger. Callers factoring arbitrary composites, most of which have a
+  medium factor, can now find it with curves instead of sieving the whole
+  number. On 30 random unfactored 70-digit composites from factordb.com, four
+  single-threaded workers on an Apple M3 Pro, `EcmBudget::new(11_000, 90)`
+  raised throughput from 18.8 to 29.0 numbers a minute and cut the median from
+  16.6 s to 1.4 s; `EcmBudget::new(50_000, 300)` managed only 21.1, because the
+  balanced numbers in the set paid for its curves before reaching the sieve.
+
 ## 0.5.0 — 2026-08-10
 
 - Added `Natural::<P>::random_prime(bits)`, which draws a random probable prime

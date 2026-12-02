@@ -97,6 +97,26 @@ impl EcmParams {
             curves,
         }
     }
+
+    /// [`for_composite`](Self::for_composite) with the caller's budget applied: it replaces the
+    /// cheap uncommitted schedule outright, and replaces a committed one only when it reaches
+    /// further, so a budget meant to spend more in front of the sieve never weakens the searches
+    /// the engine counts on.
+    pub(crate) fn with_budget(
+        bits: usize,
+        committed: bool,
+        budget: Option<crate::EcmBudget>,
+    ) -> Self {
+        let default = Self::for_composite(bits, committed);
+        match budget {
+            Some(budget) if !committed || budget.b1() > default.b1 => Self {
+                b1: budget.b1(),
+                b2: budget.b1().saturating_mul(100),
+                curves: budget.curves(),
+            },
+            _ => default,
+        }
+    }
 }
 
 /// The wheel modulus for stage 2's baby steps. 210 = 2·3·5·7 leaves 24 of every 210 residues
@@ -783,6 +803,38 @@ fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A budget replaces the cheap schedule but only ever deepens a committed one.
+    #[test]
+    fn budgets_replace_the_cheap_schedule_and_never_weaken_a_committed_one() {
+        let budget = crate::EcmBudget::new(50_000, 300);
+        let deep = EcmParams {
+            b1: 50_000,
+            b2: 5_000_000,
+            curves: 300,
+        };
+        assert_eq!(
+            EcmParams::with_budget(230, false, None),
+            EcmParams::for_composite(230, false)
+        );
+        assert_eq!(EcmParams::with_budget(230, false, budget), deep);
+        assert_eq!(EcmParams::with_budget(300, false, budget), deep);
+
+        let small = crate::EcmBudget::new(2_000, 10);
+        assert_eq!(
+            EcmParams::with_budget(450, true, small),
+            EcmParams::for_composite(450, true)
+        );
+        let large = crate::EcmBudget::new(1_000_000, 50);
+        assert_eq!(
+            EcmParams::with_budget(450, true, large),
+            EcmParams {
+                b1: 1_000_000,
+                b2: 100_000_000,
+                curves: 50
+            }
+        );
+    }
 
     /// The property that matters: curves, chains, and both stages together actually recover a
     /// factor. Every piece of this file is silent when wrong — a broken addition chain simply never

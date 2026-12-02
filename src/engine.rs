@@ -919,7 +919,8 @@ fn factor_node(
             if ecm || unbalanced || n.bit_len() > MAX_SIQS_BITS {
                 #[cfg(test)]
                 stage_counts::bump(&stage_counts::ECM);
-                let params = crate::ecm::EcmParams::for_composite(n.bit_len(), committed);
+                let params =
+                    crate::ecm::EcmParams::with_budget(n.bit_len(), committed, tuning.ecm_budget);
                 if tuning.profile {
                     eprintln!(
                         "PROFILE ecm input_bits={} b1={} b2={} curves={}",

@@ -47,7 +47,9 @@ mod u64math;
 #[allow(unsafe_code)]
 mod wasm;
 
-pub use factor::{FactorConfig, FactorError, Parallelism, ProgressAction, ResourceLimitKind};
+pub use factor::{
+    EcmBudget, FactorConfig, FactorError, Parallelism, ProgressAction, ResourceLimitKind,
+};
 pub use factors::{ExpandedPrimeFactors, PrimeFactorIter, PrimeFactors};
 #[cfg(any(unix, windows))]
 pub use natural::PrimeGenError;
