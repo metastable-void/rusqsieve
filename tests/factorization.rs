@@ -1,7 +1,7 @@
 #![cfg(any(unix, windows))]
 use rusqsieve::{
-    FactorConfig, FactorError, Natural, Parallelism, ProgressAction, ProgressPhase, factor,
-    factor_with, factor_with_progress,
+    EcmBudget, FactorConfig, FactorError, Natural, Parallelism, ProgressAction, ProgressPhase,
+    factor, factor_with, factor_with_progress,
 };
 use std::str::FromStr;
 
@@ -397,6 +397,29 @@ fn ecm_is_off_by_default_and_configurable() {
     let with_curves = factor_with(input.clone(), FactorConfig::default().with_ecm(true)).unwrap();
     assert!(with_curves.verify_product(&input));
     assert_eq!(with_curves.total_len(), 2);
+}
+
+/// A budget is a value type with no zero cases, turns curves on, and does not change answers.
+#[test]
+fn ecm_budget_is_validated_and_enables_curves() {
+    assert_eq!(EcmBudget::new(0, 10), None);
+    assert_eq!(EcmBudget::new(2_000, 0), None);
+    let budget = EcmBudget::new(50_000, 300).unwrap();
+    assert_eq!((budget.b1(), budget.curves()), (50_000, 300));
+
+    assert_eq!(FactorConfig::default().ecm_budget(), None);
+    let config = FactorConfig::default().with_ecm_budget(budget);
+    assert!(config.ecm());
+    assert_eq!(config.ecm_budget(), Some(budget));
+
+    // 2^67 - 1 = 193707721 · 761838257287, times the Mersenne prime 2^89 - 1.
+    let input = Natural::<16>::from_decimal("147573952589676412927")
+        .unwrap()
+        .checked_mul(&Natural::from_decimal("618970019642690137449562111").unwrap())
+        .unwrap();
+    let found = factor_with(input.clone(), config).unwrap();
+    assert!(found.verify_product(&input));
+    assert_eq!(found.total_len(), 3);
 }
 
 /// The other half of the contract: a composite that genuinely needs the sieve and is too wide for
